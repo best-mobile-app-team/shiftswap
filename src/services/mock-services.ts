@@ -140,6 +140,25 @@ export function createMockServices() {
       "Waiting for manager approval.",
       "claimed", demoUser.id,
     ),
+    // Completed swaps (approved by a manager) for the swap history and calendar demos.
+    createDemoShift(
+      "shift-9", -3, 16, 22,
+      "Server", "maria",
+      "Covered last week.",
+      "approved", "alex",
+    ),
+    createDemoShift(
+      "shift-10", -1, 9, 15,
+      "Barista", "alex",
+      "Thanks for covering!",
+      "approved", demoUser.id,
+    ),
+    createDemoShift(
+      "shift-11", 8, 17, 23,
+      "Server", "jordan",
+      "Approved swap coming up.",
+      "approved", demoUser.id,
+    ),
   ]
 
   const notices: { userId: string; message: string }[] = []
@@ -248,6 +267,13 @@ export function createMockServices() {
             shift.workplaceId === id &&
             shift.claimedBy === userId,
         )
+      },
+
+      async listApproved(id) {
+        if (!actor().workplaceId || actor().workplaceId !== id) return []
+        return shifts
+          .filter((shift) => shift.workplaceId === id && shift.status === "approved")
+          .map((shift) => ({ ...shift }))
       },
     },
   }
