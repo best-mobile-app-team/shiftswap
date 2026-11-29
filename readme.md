@@ -46,8 +46,8 @@ ShiftSwap lets hourly workers hand off a shift they can't cover. A worker posts 
 **Optional Features**
 
 - [x] User can filter the feed by role or by day.
-- [ ] User can add an approved shift to their phone calendar.
-- [ ] Workplace shows a simple history of completed swaps.
+- [x] User can add an approved shift to their phone calendar. (development preview: .ics "Add to Calendar" plus Google Calendar link; verify on a physical phone)
+- [x] Workplace shows a simple history of completed swaps. (development preview: Swap History page from Profile and My Shifts)
 - [ ] User can belong to more than one workplace and switch between them.
 - [ ] Manager can see which shifts are still uncovered within 24 hours and re-post them.
 

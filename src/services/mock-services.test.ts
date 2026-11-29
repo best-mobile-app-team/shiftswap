@@ -25,6 +25,15 @@ describe("mock workplace workflow", () => {
     expect(s.demo.notifications()).toContain("Your shift claim was approved.")
     expect(s.demo.notifications()).toContain("Your shift claim was declined.")
   })
+  it("lists approved swaps for the swap history", async () => {
+    const s = createMockServices()
+    const approved = await s.shifts.listApproved("demo-workplace")
+    expect(approved.map(x => x.id).sort()).toEqual(["shift-10", "shift-11", "shift-9"])
+    await s.auth.signIn("manager@example.com", "demo123")
+    s.demo.decide("shift-8", "approved")
+    expect((await s.shifts.listApproved("demo-workplace")).some(x => x.id === "shift-8")).toBe(true)
+    expect(await s.shifts.listApproved("other-workplace")).toEqual([])
+  })
   it("honors notification preferences", async () => {
     const s = createMockServices()
     s.demo.setNotifications(false)

@@ -62,6 +62,10 @@ export class FirestoreShiftRepository implements ShiftRepository {
     return this.list(workplaceId, where("claimedBy", "==", userId))
   }
 
+  listApproved(workplaceId: string) {
+    return this.list(workplaceId, where("status", "==", "approved"))
+  }
+
   private async list(workplaceId: string, filter: QueryFieldFilterConstraint) {
     const snapshot = await getDocs(
       query(collection(this.db(), "shifts"), where("workplaceId", "==", workplaceId), filter),

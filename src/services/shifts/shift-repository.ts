@@ -5,4 +5,6 @@ export interface ShiftRepository {
   listOpen(workplaceId: string): Promise<Shift[]>
   listPostedBy(workplaceId: string, userId: string): Promise<Shift[]>
   listClaimedBy(workplaceId: string, userId: string): Promise<Shift[]>
+  /** Shifts at the workplace whose swap a manager approved (completed swaps). */
+  listApproved(workplaceId: string): Promise<Shift[]>
 }
