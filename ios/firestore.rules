@@ -1,0 +1,21 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Profiles: anyone signed in can read (to show names), only you can write yours.
+    match /users/{uid} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // Workplaces: signed-in users can look one up by invite code and create one.
+    match /workplaces/{workplaceId} {
+      allow read, create: if request.auth != null;
+    }
+
+    // Shifts: any signed-in user can read and update (claim/approve).
+    match /shifts/{shiftId} {
+      allow read, write: if request.auth != null;
+    }
+  }
+}
