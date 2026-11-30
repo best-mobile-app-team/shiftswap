@@ -1,11 +1,6 @@
-//
-//  ProfileView.swift
-//  ShiftSwap
-//
-//  Profile / Settings: who you are, your workplace, the invite code, log out.
-//
 
 import SwiftUI
+import UIKit
 
 struct ProfileView: View {
 
@@ -13,56 +8,845 @@ struct ProfileView: View {
 
     @State private var copied = false
     @State private var confirmLeave = false
+    @State private var confirmLogout = false
+
+    // MARK: - Main View
 
     var body: some View {
+
         NavigationStack {
-            Form {
-                if let user = session.user {
-                    Section("You") {
-                        LabeledContent("Name", value: user.displayName)
-                        LabeledContent("Email", value: user.email)
-                        LabeledContent("Role", value: user.role.isEmpty ? "Not set" : user.role)
-                        LabeledContent("Manager", value: user.isManager ? "Yes" : "No")
-                    }
-                }
 
-                if let workplace = session.workplace {
-                    Section {
-                        LabeledContent("Workplace", value: workplace.name)
-                        HStack {
-                            Text("Invite code")
-                            Spacer()
-                            Text(workplace.inviteCode)
-                                .font(.body.monospaced().bold())
-                            Button {
-                                UIPasteboard.general.string = workplace.inviteCode
-                                copied = true
-                            } label: {
-                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                        ShareLink(item: "Join \(workplace.name) on ShiftSwap with invite code \(workplace.inviteCode)") {
-                            Label("Share Invite Code", systemImage: "square.and.arrow.up")
-                        }
-                    } header: {
-                        Text("Workplace")
-                    } footer: {
-                        Text("Coworkers enter this code to see your workplace's shifts.")
-                    }
-                }
+            ScrollView(.vertical, showsIndicators: true) {
 
-                Section {
-                    Button("Leave Workplace", role: .destructive) { confirmLeave = true }
-                    Button("Log Out", role: .destructive) { session.signOut() }
+                VStack(alignment: .leading, spacing: 22) {
+
+                    header
+
+                    if let user = session.user {
+
+                        profileCard(user)
+
+                        if let workplace = session.workplace {
+
+                            workplaceSection(
+                                workplace: workplace,
+                                user: user
+                            )
+                        }
+
+                        securitySection
+
+                        accountActions(user)
+                    }
+
+                    footer
                 }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 20)
+                .frame(maxWidth: 600)
+                .frame(maxWidth: .infinity)
             }
-            .navigationTitle("Profile")
-            .confirmationDialog("Leave this workplace?", isPresented: $confirmLeave, titleVisibility: .visible) {
-                Button("Leave", role: .destructive) { session.leaveWorkplace() }
+            .frame(
+                maxWidth: .infinity,
+                maxHeight: .infinity
+            )
+            .scrollDisabled(false)
+            .scrollBounceBehavior(
+                .always,
+                axes: .vertical
+            )
+            .background(
+                AppTheme.background.ignoresSafeArea()
+            )
+            .toolbar(.hidden, for: .navigationBar)
+
+            // MARK: - Leave Confirmation
+
+            .confirmationDialog(
+                "Leave this workplace?",
+                isPresented: $confirmLeave,
+                titleVisibility: .visible
+            ) {
+
+                Button(
+                    "Leave workplace",
+                    role: .destructive
+                ) {
+
+                    session.leaveWorkplace()
+                }
+
+                Button("Cancel", role: .cancel) {}
+
             } message: {
-                Text("You can rejoin with the invite code.")
+
+                Text(
+                    """
+                    You will lose access to this workplace's \
+                    shifts until you rejoin using an invitation code.
+                    """
+                )
+            }
+
+            // MARK: - Logout Confirmation
+
+            .alert(
+                "Log out of ShiftSwap?",
+                isPresented: $confirmLogout
+            ) {
+
+                Button("Cancel", role: .cancel) {}
+
+                Button("Log out", role: .destructive) {
+
+                    session.signOut()
+                }
+
+            } message: {
+
+                Text(
+                    """
+                    Your account, workplace and shifts \
+                    will remain saved.
+                    """
+                )
             }
         }
+    }
+
+    // MARK: - Header
+
+    private var header: some View {
+
+        HStack(alignment: .center) {
+
+            VStack(alignment: .leading, spacing: 6) {
+
+                Text("Your profile.")
+                    .font(
+                        .system(size: 36, design: .serif)
+                    )
+                    .tracking(-1.5)
+                    .foregroundStyle(AppTheme.burgundy)
+
+                Text("A little space that's yours.")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.secondary)
+            }
+
+            Spacer()
+
+            Image(systemName: "person.crop.circle")
+                .font(.system(size: 24, weight: .light))
+                .foregroundStyle(AppTheme.burgundy)
+                .frame(width: 48, height: 48)
+                .background(
+                    AppTheme.cream,
+                    in: Circle()
+                )
+        }
+    }
+
+    // MARK: - Profile Card
+
+    private func profileCard(
+        _ user: AppUser
+    ) -> some View {
+
+        VStack(spacing: 14) {
+
+            Text(initials(user.displayName))
+                .font(
+                    .system(size: 32, design: .serif)
+                )
+                .foregroundStyle(AppTheme.burgundy)
+                .frame(width: 84, height: 84)
+                .background(
+                    AppTheme.cream,
+                    in: Circle()
+                )
+                .overlay {
+
+                    Circle()
+                        .strokeBorder(
+                            Color.white.opacity(0.35),
+                            lineWidth: 3
+                        )
+                }
+
+            Text(user.displayName)
+                .font(
+                    .system(size: 30, design: .serif)
+                )
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+
+            Text(user.email)
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.cream)
+                .multilineTextAlignment(.center)
+                .textSelection(.enabled)
+
+            roleBadge(user)
+
+            if !user.role.isEmpty {
+
+                Text(user.role)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.cream)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity)
+        .background(
+            AppTheme.burgundy,
+            in: RoundedRectangle(cornerRadius: 24)
+        )
+    }
+
+    private func initials(
+        _ name: String
+    ) -> String {
+
+        let letters = name
+            .split(separator: " ")
+            .prefix(2)
+            .compactMap { $0.first }
+            .map { String($0).uppercased() }
+            .joined()
+
+        return letters.isEmpty ? "SS" : letters
+    }
+
+    private func roleBadge(
+        _ user: AppUser
+    ) -> some View {
+
+        HStack(spacing: 6) {
+
+            Image(
+                systemName: user.isManager
+                    ? "checkmark.shield"
+                    : "person.fill"
+            )
+            .font(.caption)
+
+            Text(
+                user.isManager
+                    ? "Manager"
+                    : "Employee"
+            )
+            .font(.caption.weight(.semibold))
+        }
+        .foregroundStyle(AppTheme.burgundy)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(
+            AppTheme.cream,
+            in: Capsule()
+        )
+    }
+
+    // MARK: - Workplace Section
+
+    private func workplaceSection(
+        workplace: Workplace,
+        user: AppUser
+    ) -> some View {
+
+        VStack(alignment: .leading, spacing: 12) {
+
+            sectionTitle("Your workplace")
+
+            VStack(alignment: .leading, spacing: 18) {
+
+                HStack(spacing: 12) {
+
+                    Image(systemName: "building.2")
+                        .font(
+                            .system(size: 24, weight: .light)
+                        )
+                        .foregroundStyle(AppTheme.burgundy)
+                        .frame(width: 52, height: 52)
+                        .background(
+                            AppTheme.cream,
+                            in: RoundedRectangle(
+                                cornerRadius: 14
+                            )
+                        )
+
+                    VStack(alignment: .leading, spacing: 5) {
+
+                        Text(workplace.name)
+                            .font(
+                                .system(
+                                    .headline,
+                                    design: .serif
+                                )
+                            )
+                            .foregroundStyle(AppTheme.burgundy)
+
+                        Text(
+                            user.role.isEmpty
+                                ? "Team member"
+                                : user.role
+                        )
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.secondary)
+                    }
+
+                    Spacer(minLength: 0)
+                }
+
+                fieldDivider
+
+                invitationSection(workplace)
+
+                fieldDivider
+
+                HStack(alignment: .top, spacing: 8) {
+
+                    Image(
+                        systemName: user.isManager
+                            ? "checkmark.shield"
+                            : "person.2"
+                    )
+
+                    Text(
+                        user.isManager
+                            ? """
+                              You manage this workplace and \
+                              can approve coverage requests.
+                              """
+                            : """
+                              You are a member of this workplace \
+                              and can post or claim shifts.
+                              """
+                    )
+                    .fixedSize(
+                        horizontal: false,
+                        vertical: true
+                    )
+                }
+                .font(.caption)
+                .foregroundStyle(AppTheme.secondary)
+            }
+            .padding(18)
+            .background(cardBackground)
+        }
+    }
+
+    // MARK: - Invitation Code
+
+    private func invitationSection(
+        _ workplace: Workplace
+    ) -> some View {
+
+        VStack(alignment: .leading, spacing: 12) {
+
+            Text("WORKPLACE INVITATION CODE")
+                .font(.caption2.weight(.medium))
+                .tracking(1)
+                .foregroundStyle(AppTheme.secondary)
+
+            HStack(spacing: 6) {
+
+                ForEach(
+                    Array(
+                        workplace.inviteCode.enumerated()
+                    ),
+                    id: \.offset
+                ) { item in
+
+                    Text(String(item.element))
+                        .font(
+                            .system(
+                                size: 23,
+                                weight: .medium,
+                                design: .monospaced
+                            )
+                        )
+                        .foregroundStyle(AppTheme.burgundy)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(
+                            AppTheme.cream,
+                            in: RoundedRectangle(
+                                cornerRadius: 9
+                            )
+                        )
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                "Invitation code \(workplace.inviteCode)"
+            )
+
+            HStack(spacing: 10) {
+
+                Button {
+
+                    copyCode(workplace.inviteCode)
+
+                } label: {
+
+                    HStack(spacing: 6) {
+
+                        Image(
+                            systemName: copied
+                                ? "checkmark"
+                                : "doc.on.doc"
+                        )
+
+                        Text(
+                            copied
+                                ? "Copied!"
+                                : "Copy code"
+                        )
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppTheme.burgundy)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(
+                        Color.white,
+                        in: RoundedRectangle(
+                            cornerRadius: 10
+                        )
+                    )
+                    .overlay {
+
+                        RoundedRectangle(cornerRadius: 10)
+                            .strokeBorder(
+                                AppTheme.burgundy.opacity(0.4),
+                                lineWidth: 1
+                            )
+                    }
+                }
+                .buttonStyle(.plain)
+
+                ShareLink(
+                    item: """
+                    Join \(workplace.name) on ShiftSwap!
+
+                    Invitation code: \(workplace.inviteCode)
+
+                    Connect with your team, post shifts and \
+                    request coverage.
+                    """
+                ) {
+
+                    HStack(spacing: 6) {
+
+                        Image(
+                            systemName: "square.and.arrow.up"
+                        )
+
+                        Text("Share invite")
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppTheme.cream)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(
+                        AppTheme.burgundy,
+                        in: RoundedRectangle(
+                            cornerRadius: 10
+                        )
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text(
+                """
+                Share this code with trusted coworkers \
+                who need access to your workplace.
+                """
+            )
+            .font(.caption)
+            .foregroundStyle(AppTheme.secondary)
+        }
+    }
+
+    private func copyCode(
+        _ code: String
+    ) {
+
+        UIPasteboard.general.string = code
+
+        withAnimation(.easeInOut(duration: 0.2)) {
+
+            copied = true
+        }
+
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + 2
+        ) {
+
+            withAnimation(.easeInOut(duration: 0.2)) {
+
+                copied = false
+            }
+        }
+    }
+
+    // MARK: - Session and Security
+
+    private var securitySection: some View {
+
+        VStack(alignment: .leading, spacing: 12) {
+
+            sectionTitle("Session & security")
+
+            VStack(alignment: .leading, spacing: 16) {
+
+                TimelineView(
+                    .periodic(from: .now, by: 1)
+                ) { context in
+
+                    sessionCountdown(
+                        now: context.date
+                    )
+                }
+
+                fieldDivider
+
+                securityRow(
+                    icon: "lock.shield",
+                    title: "Secure authentication",
+                    subtitle: "Your account uses Firebase Authentication."
+                )
+
+                fieldDivider
+
+                securityRow(
+                    icon: "clock",
+                    title: "Automatic logout",
+                    subtitle: "Sessions expire 10 minutes after signing in."
+                )
+
+                fieldDivider
+
+                securityRow(
+                    icon: "person.crop.circle.badge.checkmark",
+                    title: "Account preserved",
+                    subtitle: """
+                    Your account, workplace and shifts \
+                    remain saved after logout.
+                    """
+                )
+            }
+            .padding(18)
+            .background(cardBackground)
+        }
+    }
+
+    // MARK: - Live Session Countdown
+
+    private func sessionCountdown(
+        now: Date
+    ) -> some View {
+
+        let expiration = session.sessionExpiresAt
+
+        let remaining = max(
+            0,
+            Int(
+                ceil(
+                    expiration?
+                        .timeIntervalSince(now) ?? 0
+                )
+            )
+        )
+
+        let progress = min(
+            1.0,
+            Double(remaining) / 600.0
+        )
+
+        let isEndingSoon =
+            remaining <= 60 && expiration != nil
+
+        return VStack(alignment: .leading, spacing: 12) {
+
+            HStack(spacing: 12) {
+
+                Image(
+                    systemName: isEndingSoon
+                        ? "clock.badge.exclamationmark"
+                        : "checkmark.shield"
+                )
+                .font(
+                    .system(size: 24, weight: .light)
+                )
+                .foregroundStyle(AppTheme.burgundy)
+
+                VStack(alignment: .leading, spacing: 5) {
+
+                    Text(
+                        expiration == nil
+                            ? "Session status"
+                            : isEndingSoon
+                                ? "Session ending soon"
+                                : "Active session"
+                    )
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(AppTheme.burgundy)
+
+                    Text("Automatic logout in")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.secondary)
+                }
+
+                Spacer(minLength: 0)
+
+                Text(
+                    expiration == nil
+                        ? "--:--"
+                        : countdownText(remaining)
+                )
+                .font(
+                    .system(
+                        size: 27,
+                        weight: .medium,
+                        design: .monospaced
+                    )
+                )
+                .foregroundStyle(
+                    isEndingSoon
+                        ? Color.red
+                        : AppTheme.burgundy
+                )
+                .monospacedDigit()
+            }
+
+            ProgressView(value: progress)
+                .tint(
+                    isEndingSoon
+                        ? Color.red
+                        : AppTheme.burgundy
+                )
+                .animation(
+                    .linear(duration: 0.3),
+                    value: progress
+                )
+
+            if isEndingSoon {
+
+                Text(
+                    """
+                    Your session is about to expire. \
+                    Finish any unsaved changes.
+                    """
+                )
+                .font(.caption)
+                .foregroundStyle(.red)
+
+            } else {
+
+                Text(
+                    """
+                    You can sign in again using your \
+                    existing account when the session expires.
+                    """
+                )
+                .font(.caption)
+                .foregroundStyle(AppTheme.secondary)
+            }
+        }
+    }
+
+    private func countdownText(
+        _ seconds: Int
+    ) -> String {
+
+        let minutes = seconds / 60
+        let remainder = seconds % 60
+
+        return String(
+            format: "%02d:%02d",
+            minutes,
+            remainder
+        )
+    }
+
+    private func securityRow(
+        icon: String,
+        title: String,
+        subtitle: String
+    ) -> some View {
+
+        HStack(alignment: .top, spacing: 12) {
+
+            Image(systemName: icon)
+                .font(.system(size: 18, weight: .light))
+                .foregroundStyle(AppTheme.burgundy)
+                .frame(width: 24)
+
+            VStack(alignment: .leading, spacing: 5) {
+
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(AppTheme.burgundy)
+
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.secondary)
+                    .fixedSize(
+                        horizontal: false,
+                        vertical: true
+                    )
+            }
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: - Account Actions
+
+    private func accountActions(
+        _ user: AppUser
+    ) -> some View {
+
+        VStack(alignment: .leading, spacing: 12) {
+
+            sectionTitle("Account settings")
+
+            if session.workplace != nil {
+
+                Button {
+
+                    confirmLeave = true
+
+                } label: {
+
+                    HStack(spacing: 12) {
+
+                        Image(
+                            systemName: "rectangle.portrait.and.arrow.right"
+                        )
+
+                        Text("Leave workplace")
+
+                        Spacer()
+
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.burgundy)
+                    .padding(16)
+                    .background(cardBackground)
+                }
+                .buttonStyle(.plain)
+
+                if user.isManager {
+
+                    Text(
+                        """
+                        Leaving as a manager may leave your \
+                        workplace without someone to approve shifts.
+                        """
+                    )
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.secondary)
+                }
+            }
+
+            Button {
+
+                confirmLogout = true
+
+            } label: {
+
+                HStack(spacing: 8) {
+
+                    Image(
+                        systemName: "rectangle.portrait.and.arrow.right"
+                    )
+
+                    Text("Log out")
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.cream)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(
+                    AppTheme.burgundy,
+                    in: RoundedRectangle(cornerRadius: 14)
+                )
+            }
+            .buttonStyle(.plain)
+        }
+        .disabled(session.isWorking)
+    }
+
+    // MARK: - Shared Styling
+
+    private func sectionTitle(
+        _ title: String
+    ) -> some View {
+
+        Text(title)
+            .font(.system(.title2, design: .serif))
+            .foregroundStyle(AppTheme.burgundy)
+    }
+
+    private var fieldDivider: some View {
+
+        Rectangle()
+            .fill(AppTheme.burgundy.opacity(0.08))
+            .frame(height: 1)
+    }
+
+    private var cardBackground: some View {
+
+        RoundedRectangle(cornerRadius: 18)
+            .fill(Color.white)
+            .overlay {
+
+                RoundedRectangle(cornerRadius: 18)
+                    .strokeBorder(
+                        AppTheme.burgundy.opacity(0.08),
+                        lineWidth: 1
+                    )
+            }
+    }
+
+    // MARK: - Footer
+
+    private var footer: some View {
+
+        VStack(spacing: 6) {
+
+            Text("shiftswap.")
+                .font(
+                    .system(size: 24, design: .serif)
+                )
+                .tracking(-1)
+                .foregroundStyle(AppTheme.burgundy)
+
+            Text("Make time for what matters.")
+                .font(
+                    .system(.caption, design: .serif)
+                    .italic()
+                )
+                .foregroundStyle(AppTheme.secondary)
+
+            Text(
+                "Version " +
+                (
+                    Bundle.main.object(
+                        forInfoDictionaryKey:
+                            "CFBundleShortVersionString"
+                    ) as? String ?? "1.0"
+                )
+            )
+            .font(.caption2)
+            .foregroundStyle(AppTheme.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 16)
     }
 }

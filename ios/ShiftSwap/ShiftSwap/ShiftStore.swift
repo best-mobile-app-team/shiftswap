@@ -1,15 +1,7 @@
-//
-//  ShiftStore.swift
-//  ShiftSwap
-//
-//  Keeps every shift for the current workplace in sync with Firestore and
-//  performs the post / claim / approve / decline actions.
-//
-//  One listener on shifts where workplaceId == current workplace. Sorting and
-//  filtering happen in Swift, so no composite Firestore index is needed.
-//
 
 import Foundation
+import Observation
+import FirebaseAuth
 import FirebaseFirestore
 
 @Observable
@@ -18,153 +10,700 @@ class ShiftStore {
     var shifts: [Shift] = []
     var errorMessage: String?
 
-    @ObservationIgnored private var listener: ListenerRegistration?
-    @ObservationIgnored private var workplaceId: String?
+    var isLoading = false
 
-    private var db: Firestore { Firestore.firestore() }
-    private var collection: CollectionReference { db.collection("shifts") }
+    @ObservationIgnored
+    private var listener: ListenerRegistration?
+
+    @ObservationIgnored
+    private var workplaceId: String?
+
+    @ObservationIgnored
+    private var listenerToken = UUID()
+
+    @ObservationIgnored
+    private var activeActions: Set<String> = []
+
+    private var db: Firestore {
+        Firestore.firestore()
+    }
+
+    private var collection: CollectionReference {
+        db.collection("shifts")
+    }
 
     // MARK: - Listening
 
     func start(workplaceId: String) {
-        guard workplaceId != self.workplaceId else { return }
+
+        guard workplaceId != self.workplaceId else {
+            return
+        }
+
         stop()
+
         self.workplaceId = workplaceId
+        self.isLoading = true
+
+        let token = UUID()
+        listenerToken = token
 
         listener = collection
-            .whereField("workplaceId", isEqualTo: workplaceId)
+            .whereField(
+                "workplaceId",
+                isEqualTo: workplaceId
+            )
             .addSnapshotListener { [weak self] snapshot, error in
-                guard let self else { return }
-                if let error {
-                    self.errorMessage = "Could not load shifts: \(error.localizedDescription)"
-                    return
-                }
-                let decoded = snapshot?.documents.compactMap { document -> Shift? in
-                    do {
-                        return try document.data(as: Shift.self)
-                    } catch {
-                        print("Could not decode shift \(document.documentID): \(error)")
-                        return nil
+
+                DispatchQueue.main.async {
+
+                    guard let self,
+                          self.listenerToken == token,
+                          self.workplaceId == workplaceId else {
+                        return
                     }
-                } ?? []
-                self.shifts = decoded.sorted { $0.startTime < $1.startTime }
+
+                    self.isLoading = false
+
+                    if let error {
+
+                        self.errorMessage =
+                            "Could not load shifts: \(error.localizedDescription)"
+
+                        return
+                    }
+
+                    guard let snapshot else {
+                        return
+                    }
+
+                    let decoded = snapshot.documents.compactMap {
+                        document -> Shift? in
+
+                        do {
+
+                            return try document.data(
+                                as: Shift.self
+                            )
+
+                        } catch {
+
+                            print(
+                                "Could not decode shift \(document.documentID): \(error)"
+                            )
+
+                            return nil
+                        }
+                    }
+
+                    self.shifts = decoded.sorted {
+                        $0.startTime < $1.startTime
+                    }
+                }
             }
     }
 
     func stop() {
+
         listener?.remove()
+
         listener = nil
         workplaceId = nil
+
+        listenerToken = UUID()
+
         shifts = []
+        activeActions = []
+
+        isLoading = false
+        errorMessage = nil
     }
 
-    // MARK: - Derived lists
+    // MARK: - Derived Lists
 
-    /// Feed: open shifts that haven't ended yet, soonest first.
     var openShifts: [Shift] {
-        shifts.filter { $0.status == .open && !$0.isPast }
+
+        shifts
+            .filter {
+                $0.status == .open &&
+                $0.startTime > Date()
+            }
+            .sorted {
+                $0.startTime < $1.startTime
+            }
     }
 
-    /// Manager queue: claimed shifts waiting on approve or decline.
     var awaitingApproval: [Shift] {
-        shifts.filter { $0.status == .claimed && !$0.isPast }
+
+        shifts
+            .filter {
+                $0.status == .claimed &&
+                $0.startTime > Date()
+            }
+            .sorted {
+                $0.startTime < $1.startTime
+            }
+    }
+
+    var urgentShifts: [Shift] {
+
+        openShifts.filter {
+
+            let remaining =
+                $0.startTime.timeIntervalSinceNow
+
+            return remaining > 0 &&
+                   remaining <= 86400
+        }
+    }
+
+    var coveredShifts: [Shift] {
+
+        shifts.filter {
+            $0.status == .approved
+        }
+    }
+
+    var pastShifts: [Shift] {
+
+        shifts
+            .filter {
+                $0.isPast
+            }
+            .sorted {
+                $0.startTime > $1.startTime
+            }
     }
 
     func posted(by uid: String) -> [Shift] {
-        shifts.filter { $0.postedBy == uid }
+
+        shifts
+            .filter {
+                $0.postedBy == uid
+            }
+            .sorted {
+                $0.startTime < $1.startTime
+            }
     }
 
     func claimed(by uid: String) -> [Shift] {
-        shifts.filter { $0.claimedBy == uid }
+
+        shifts
+            .filter {
+                $0.claimedBy == uid
+            }
+            .sorted {
+                $0.startTime < $1.startTime
+            }
     }
 
     func shift(id: String) -> Shift? {
-        shifts.first { $0.id == id }
+
+        shifts.first {
+            $0.id == id
+        }
     }
 
-    // MARK: - Actions
+    // MARK: - Post Shift
 
-    func post(role: String, start: Date, end: Date, note: String, by user: AppUser, completion: @escaping (Bool) -> Void) {
-        guard let workplaceId = user.workplaceId else {
+    func post(
+        role: String,
+        start: Date,
+        end: Date,
+        note: String,
+        by user: AppUser,
+        completion: @escaping (Bool) -> Void
+    ) {
+
+        errorMessage = nil
+
+        guard Auth.auth().currentUser?.uid == user.id else {
+
+            errorMessage = "Please sign in again."
+
             completion(false)
             return
         }
+
+        guard let workplaceId = user.workplaceId,
+              workplaceId == self.workplaceId else {
+
+            errorMessage =
+                "You must join a workplace before posting shifts."
+
+            completion(false)
+            return
+        }
+
+        let cleanRole = role.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+
+        let cleanNote = note.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+
+        guard !cleanRole.isEmpty else {
+
+            errorMessage = "Please enter a job title."
+
+            completion(false)
+            return
+        }
+
+        guard start > Date() else {
+
+            errorMessage =
+                "The shift must start in the future."
+
+            completion(false)
+            return
+        }
+
+        guard end > start else {
+
+            errorMessage =
+                "The end time must be after the start time."
+
+            completion(false)
+            return
+        }
+
         let shift = Shift(
+
             id: UUID().uuidString,
+
             workplaceId: workplaceId,
+
             postedBy: user.id,
+
             postedByName: user.displayName,
+
             startTime: start,
+
             endTime: end,
-            role: role.trimmingCharacters(in: .whitespaces),
-            note: note.trimmingCharacters(in: .whitespacesAndNewlines),
+
+            role: cleanRole,
+
+            note: cleanNote,
+
             status: .open,
+
             claimedBy: nil,
+
             claimedByName: nil,
+
             createdAt: Date()
         )
+
+        let token = listenerToken
+
         do {
-            try collection.document(shift.id).setData(from: shift) { [weak self] error in
-                if let error {
-                    self?.errorMessage = "Could not post shift: \(error.localizedDescription)"
+
+            try collection
+                .document(shift.id)
+                .setData(from: shift) { [weak self] error in
+
+                    DispatchQueue.main.async {
+
+                        guard let self,
+                              self.listenerToken == token else {
+
+                            completion(false)
+                            return
+                        }
+
+                        if let error {
+
+                            self.errorMessage =
+                                "Could not post shift: \(error.localizedDescription)"
+                        }
+
+                        completion(error == nil)
+                    }
                 }
-                completion(error == nil)
-            }
+
         } catch {
-            errorMessage = "Could not post shift: \(error.localizedDescription)"
+
+            errorMessage =
+                "Could not post shift: \(error.localizedDescription)"
+
             completion(false)
         }
     }
 
-    /// Claims an open shift. Re-reads it from the server first so a shift that
-    /// a coworker claimed a moment ago isn't claimed twice.
-    func claim(_ shift: Shift, by user: AppUser) {
-        let ref = collection.document(shift.id)
-        ref.getDocument(source: .server) { [weak self] snapshot, error in
-            guard let self else { return }
-            if let error {
-                self.errorMessage = error.localizedDescription
-                return
-            }
-            guard snapshot?.data()?["status"] as? String == ShiftStatus.open.rawValue else {
-                self.errorMessage = "Someone already claimed this shift."
-                return
-            }
-            self.update(shift, [
-                "status": ShiftStatus.claimed.rawValue,
-                "claimedBy": user.id,
-                "claimedByName": user.displayName
-            ])
+    // MARK: - Claim Shift
+
+    func claim(
+        _ shift: Shift,
+        by user: AppUser
+    ) {
+
+        guard Auth.auth().currentUser?.uid == user.id else {
+
+            errorMessage = "Please sign in again."
+            return
         }
+
+        performTransaction(
+            shift: shift,
+            action: .claim
+        )
     }
+
+    // MARK: - Approve Shift
 
     func approve(_ shift: Shift) {
-        update(shift, ["status": ShiftStatus.approved.rawValue])
+
+        performTransaction(
+            shift: shift,
+            action: .approve
+        )
     }
 
-    /// Declining puts the shift back on the feed so someone else can claim it.
+    // MARK: - Decline Shift
+
     func decline(_ shift: Shift) {
-        update(shift, [
-            "status": ShiftStatus.open.rawValue,
-            "claimedBy": NSNull(),
-            "claimedByName": NSNull()
-        ])
+
+        performTransaction(
+            shift: shift,
+            action: .decline
+        )
     }
 
-    /// The poster can take down a shift nobody has claimed yet.
+    // MARK: - Remove Shift
+
     func cancel(_ shift: Shift) {
-        collection.document(shift.id).delete { [weak self] error in
-            if let error {
-                self?.errorMessage = "Could not remove shift: \(error.localizedDescription)"
+
+        performTransaction(
+            shift: shift,
+            action: .remove
+        )
+    }
+
+    // MARK: - Transaction Actions
+
+    private enum Action {
+
+        case claim
+        case approve
+        case decline
+        case remove
+
+        var failureMessage: String {
+
+            switch self {
+
+            case .claim:
+                return "Could not claim shift"
+
+            case .approve:
+                return "Could not approve request"
+
+            case .decline:
+                return "Could not decline request"
+
+            case .remove:
+                return "Could not remove shift"
             }
         }
     }
 
-    private func update(_ shift: Shift, _ fields: [String: Any]) {
-        collection.document(shift.id).updateData(fields) { [weak self] error in
-            if let error {
-                self?.errorMessage = error.localizedDescription
-            }
+    // MARK: - Atomic Firestore Transactions
+
+    private func performTransaction(
+        shift: Shift,
+        action: Action
+    ) {
+
+        errorMessage = nil
+
+        guard let uid = Auth.auth().currentUser?.uid else {
+
+            errorMessage = "Please sign in again."
+            return
         }
+
+        guard let currentWorkplaceId = workplaceId,
+              shift.workplaceId == currentWorkplaceId else {
+
+            errorMessage =
+                "This shift does not belong to your workplace."
+
+            return
+        }
+
+        guard !activeActions.contains(shift.id) else {
+            return
+        }
+
+        activeActions.insert(shift.id)
+
+        let token = listenerToken
+
+        let shiftRef = collection.document(shift.id)
+
+        let userRef = db
+            .collection("users")
+            .document(uid)
+
+        db.runTransaction({ transaction, errorPointer -> Any? in
+
+            do {
+
+                // Read the latest shift and user profile
+                // before making any changes.
+
+                let shiftSnapshot =
+                    try transaction.getDocument(shiftRef)
+
+                let userSnapshot =
+                    try transaction.getDocument(userRef)
+
+                guard shiftSnapshot.exists else {
+
+                    throw Self.makeError(
+                        "This shift no longer exists."
+                    )
+                }
+
+                guard userSnapshot.exists else {
+
+                    throw Self.makeError(
+                        "Your account profile could not be found."
+                    )
+                }
+
+                let currentShift = try shiftSnapshot.data(
+                    as: Shift.self
+                )
+
+                let currentUser = try userSnapshot.data(
+                    as: AppUser.self
+                )
+
+                // Verify workplace membership.
+
+                guard currentUser.id == uid,
+                      currentUser.workplaceId == currentShift.workplaceId,
+                      currentShift.workplaceId == currentWorkplaceId else {
+
+                    throw Self.makeError(
+                        "You do not have access to this workplace."
+                    )
+                }
+
+                switch action {
+
+                // MARK: Claim
+
+                case .claim:
+
+                    guard currentShift.status == .open else {
+
+                        throw Self.makeError(
+                            "Someone already claimed this shift."
+                        )
+                    }
+
+                    guard currentShift.postedBy != uid else {
+
+                        throw Self.makeError(
+                            "You cannot claim your own shift."
+                        )
+                    }
+
+                    guard currentShift.startTime > Date() else {
+
+                        throw Self.makeError(
+                            "This shift has already started."
+                        )
+                    }
+
+                    transaction.updateData(
+
+                        [
+                            "status":
+                                ShiftStatus.claimed.rawValue,
+
+                            "claimedBy":
+                                uid,
+
+                            "claimedByName":
+                                currentUser.displayName
+                        ],
+
+                        forDocument: shiftRef
+                    )
+
+                // MARK: Approve
+
+                case .approve:
+
+                    guard currentUser.isManager else {
+
+                        throw Self.makeError(
+                            "Only managers can approve shifts."
+                        )
+                    }
+
+                    guard currentShift.status == .claimed,
+                          currentShift.claimedBy != nil else {
+
+                        throw Self.makeError(
+                            "This request is no longer awaiting approval."
+                        )
+                    }
+
+                    guard currentShift.claimedBy == shift.claimedBy else {
+
+                        throw Self.makeError(
+                            "The coverage request has changed. Please review it again."
+                        )
+                    }
+
+                    guard currentShift.startTime > Date() else {
+
+                        throw Self.makeError(
+                            "This shift has already started."
+                        )
+                    }
+
+                    transaction.updateData(
+
+                        [
+                            "status":
+                                ShiftStatus.approved.rawValue
+                        ],
+
+                        forDocument: shiftRef
+                    )
+
+                // MARK: Decline
+
+                case .decline:
+
+                    guard currentUser.isManager else {
+
+                        throw Self.makeError(
+                            "Only managers can decline shifts."
+                        )
+                    }
+
+                    guard currentShift.status == .claimed,
+                          currentShift.claimedBy != nil else {
+
+                        throw Self.makeError(
+                            "This request is no longer awaiting approval."
+                        )
+                    }
+
+                    guard currentShift.claimedBy == shift.claimedBy else {
+
+                        throw Self.makeError(
+                            "The coverage request has changed. Please review it again."
+                        )
+                    }
+
+                    guard currentShift.startTime > Date() else {
+
+                        throw Self.makeError(
+                            "This shift has already started."
+                        )
+                    }
+
+                    // Reopen the shift so another employee
+                    // can request coverage.
+
+                    transaction.updateData(
+
+                        [
+                            "status":
+                                ShiftStatus.open.rawValue,
+
+                            "claimedBy":
+                                NSNull(),
+
+                            "claimedByName":
+                                NSNull()
+                        ],
+
+                        forDocument: shiftRef
+                    )
+
+                // MARK: Remove
+
+                case .remove:
+
+                    guard currentShift.postedBy == uid else {
+
+                        throw Self.makeError(
+                            "You can only remove shifts you posted."
+                        )
+                    }
+
+                    guard currentShift.status == .open else {
+
+                        throw Self.makeError(
+                            "This shift cannot be removed because someone has claimed it."
+                        )
+                    }
+
+                    guard !currentShift.isPast else {
+
+                        throw Self.makeError(
+                            "Past shifts are retained in your history."
+                        )
+                    }
+
+                    transaction.deleteDocument(shiftRef)
+                }
+
+                return true
+
+            } catch {
+
+                errorPointer?.pointee = error as NSError
+
+                return nil
+            }
+
+        }, completion: { [weak self] _, error in
+
+            DispatchQueue.main.async {
+
+                guard let self,
+                      self.listenerToken == token else {
+                    return
+                }
+
+                self.activeActions.remove(shift.id)
+
+                if let error {
+
+                    self.errorMessage =
+                        "\(action.failureMessage): \(error.localizedDescription)"
+                }
+            }
+        })
+    }
+
+    // MARK: - Error Helper
+
+    private static func makeError(
+        _ message: String
+    ) -> NSError {
+
+        NSError(
+
+            domain: "ShiftSwap",
+
+            code: 1,
+
+            userInfo: [
+
+                NSLocalizedDescriptionKey: message
+            ]
+        )
     }
 }
