@@ -29,7 +29,7 @@ const people: Record<string, User> = {
 function repos(list: Shift[]) {
   return {
     shifts: { listApproved: vi.fn().mockResolvedValue(list) },
-    users: { get: vi.fn(async (id: string) => people[id] ?? null) },
+    users: { get: vi.fn(async (id: string): Promise<User | null> => people[id] ?? null) },
   }
 }
 
