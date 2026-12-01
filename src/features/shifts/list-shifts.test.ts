@@ -27,6 +27,7 @@ function fakeShifts(list: Shift[]): ShiftRepository {
     listOpen: vi.fn().mockResolvedValue(list),
     listPostedBy: vi.fn().mockResolvedValue(list),
     listClaimedBy: vi.fn().mockResolvedValue([]),
+    listApproved: vi.fn().mockResolvedValue([]),
   }
 }
 
