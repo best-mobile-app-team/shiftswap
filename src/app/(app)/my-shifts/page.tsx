@@ -1,11 +1,14 @@
 "use client"
 
 import { CalendarX } from "lucide-react"
+import Link from "next/link"
 import { useEffect, useState } from "react"
 import { EmptyState } from "@/components/layout/empty-state"
 import { PageHeader } from "@/components/layout/page-header"
+import { AddToCalendar } from "@/components/shifts/add-to-calendar"
 import { ShiftCard, ShiftListSkeleton } from "@/components/shifts/shift-card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { canAddToCalendar } from "@/features/calendar/shift-calendar"
 import { loadMyShifts, type MyShifts } from "@/features/shifts/list-shifts"
 import { useAuth } from "@/providers/auth-provider"
 import { useServices } from "@/providers/services-provider"
@@ -20,7 +23,7 @@ const STATUS_LABELS: Record<ShiftStatus, string> = {
   declined: "Declined",
 }
 
-function ShiftList({ shifts, empty, now }: { shifts: Shift[]; empty: string; now: number }) {
+function ShiftList({ shifts, empty, now, userId }: { shifts: Shift[]; empty: string; now: number; userId: string }) {
   if (shifts.length === 0) return <EmptyState icon={CalendarX} title={empty} />
   return (
     <div className="flex flex-col gap-3">
@@ -33,7 +36,9 @@ function ShiftList({ shifts, empty, now }: { shifts: Shift[]; empty: string; now
             badge={done ? "Done" : STATUS_LABELS[shift.status]}
             subtitle={shift.role}
             muted={done}
-          />
+          >
+            {canAddToCalendar(shift, userId, new Date(now)) && <AddToCalendar shift={shift} />}
+          </ShiftCard>
         )
       })}
     </div>
@@ -59,7 +64,10 @@ export default function MyShiftsPage() {
 
   return (
     <>
-      <PageHeader title="My Shifts" />
+      <PageHeader
+        title="My Shifts"
+        action={<Link className="text-sm underline" href="/history">Swap history</Link>}
+      />
       <Tabs defaultValue="posted">
         <TabsList className="w-full">
           <TabsTrigger value="claimed">Claimed</TabsTrigger>
@@ -72,10 +80,10 @@ export default function MyShiftsPage() {
         {state.status === "ready" && (
           <>
             <TabsContent value="claimed">
-              <ShiftList shifts={state.shifts.claimed} empty="No claimed shifts yet" now={state.loadedAt} />
+              <ShiftList shifts={state.shifts.claimed} empty="No claimed shifts yet" now={state.loadedAt} userId={user?.id ?? ""} />
             </TabsContent>
             <TabsContent value="posted">
-              <ShiftList shifts={state.shifts.posted} empty="You haven't posted any shifts" now={state.loadedAt} />
+              <ShiftList shifts={state.shifts.posted} empty="You haven't posted any shifts" now={state.loadedAt} userId={user?.id ?? ""} />
             </TabsContent>
           </>
         )}

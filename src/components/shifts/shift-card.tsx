@@ -1,5 +1,6 @@
 "use client"
 import Link from "next/link"
+import type { ReactNode } from "react"
 import { useServices } from "@/providers/services-provider"
 import { getDemo } from "@/services/mock-services"
 import { Badge } from "@/components/ui/badge"
@@ -14,9 +15,10 @@ interface ShiftCardProps {
   badge: string
   subtitle: string
   muted?: boolean
+  children?: ReactNode
 }
 
-export function ShiftCard({ shift, badge, subtitle, muted }: ShiftCardProps) {
+export function ShiftCard({ shift, badge, subtitle, muted, children }: ShiftCardProps) {
   const demo = getDemo(useServices())
   return (
     <Card className={cn(muted && "opacity-50")}>
@@ -29,6 +31,7 @@ export function ShiftCard({ shift, badge, subtitle, muted }: ShiftCardProps) {
       </CardHeader>
       {demo && <CardContent><Link className="underline text-sm" href={`/shift/${shift.id}`}>View shift details</Link></CardContent>}
       {shift.note && <CardContent className="text-muted-foreground">{shift.note}</CardContent>}
+      {children && <CardContent>{children}</CardContent>}
     </Card>
   )
 }
