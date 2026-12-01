@@ -381,6 +381,27 @@ class ShiftStore {
         )
     }
 
+    // MARK: - Re-post Uncovered Shift (#19)
+
+    /// Managers can re-post an open shift that is still uncovered
+    /// within 24 hours. It moves to the top of everyone's feed.
+    func repost(_ shift: Shift) {
+
+        performTransaction(
+            shift: shift,
+            action: .repost
+        )
+    }
+
+    /// Open shifts starting within 24 hours, re-posted ones last
+    /// so the manager sees the ones still needing attention first.
+    var uncoveredSoon: [Shift] {
+
+        urgentShifts.sorted {
+            ($0.repostedAt ?? .distantPast) < ($1.repostedAt ?? .distantPast)
+        }
+    }
+
     // MARK: - Transaction Actions
 
     private enum Action {
@@ -389,6 +410,7 @@ class ShiftStore {
         case approve
         case decline
         case remove
+        case repost
 
         var failureMessage: String {
 
@@ -405,6 +427,9 @@ class ShiftStore {
 
             case .remove:
                 return "Could not remove shift"
+
+            case .repost:
+                return "Could not re-post shift"
             }
         }
     }
@@ -626,6 +651,44 @@ class ShiftStore {
 
                             "claimedByName":
                                 NSNull()
+                        ],
+
+                        forDocument: shiftRef
+                    )
+
+                // MARK: Re-post (#19)
+
+                case .repost:
+
+                    guard currentUser.isManager else {
+
+                        throw Self.makeError(
+                            "Only managers can re-post shifts."
+                        )
+                    }
+
+                    guard currentShift.status == .open else {
+
+                        throw Self.makeError(
+                            "This shift is already covered or pending."
+                        )
+                    }
+
+                    guard currentShift.startTime > Date() else {
+
+                        throw Self.makeError(
+                            "This shift has already started."
+                        )
+                    }
+
+                    transaction.updateData(
+
+                        [
+                            "repostedAt":
+                                Timestamp(date: Date()),
+
+                            "repostCount":
+                                FieldValue.increment(Int64(1))
                         ],
 
                         forDocument: shiftRef

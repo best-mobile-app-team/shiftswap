@@ -118,8 +118,14 @@ struct FeedView: View {
                 first.startTime > second.startTime
             }
         }
+        // Re-posted shifts that still need coverage go to the top (#19)
         return results.sorted { first, second in
-            first.startTime < second.startTime
+            let firstPinned = first.repostedAt != nil && first.needsUrgentCoverage
+            let secondPinned = second.repostedAt != nil && second.needsUrgentCoverage
+            if firstPinned != secondPinned {
+                return firstPinned
+            }
+            return first.startTime < second.startTime
         }
     }
     // MARK: - Main View
@@ -148,6 +154,7 @@ struct FeedView: View {
                 brand
                 dashboard
                 managerApprovals
+                uncoveredSoon
                 explore
                 shiftResults
                 Text("Make time for what matters.")
@@ -183,6 +190,49 @@ struct FeedView: View {
                         .foregroundStyle(AppTheme.burgundy)
                     ForEach(shiftStore.awaitingApproval) { shift in
                         shiftLink(shift)
+                    }
+                }
+            }
+        }
+    }
+    // MARK: - Uncovered Within 24 Hours (#19)
+    @ViewBuilder
+    private var uncoveredSoon: some View {
+        if session.user?.isManager == true, !shiftStore.uncoveredSoon.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Needs coverage soon")
+                        .font(.system(.title2, design: .serif))
+                        .foregroundStyle(AppTheme.wine)
+                    Spacer()
+                    Text("\(shiftStore.uncoveredSoon.count) within 24h")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppTheme.secondary)
+                }
+                ForEach(shiftStore.uncoveredSoon) { shift in
+                    VStack(alignment: .leading, spacing: 8) {
+                        shiftLink(shift)
+                        HStack {
+                            if let reposted = shift.repostedAt {
+                                Label("Re-posted \(reposted.formatted(.relative(presentation: .named)))", systemImage: "arrow.clockwise")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.secondary)
+                            } else {
+                                Text("Starts \(shift.startTime.formatted(.relative(presentation: .named)))")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.secondary)
+                            }
+                            Spacer()
+                            Button {
+                                shiftStore.repost(shift)
+                            } label: {
+                                Label("Re-post", systemImage: "megaphone")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(AppTheme.wine)
+                        }
+                        .padding(.horizontal, 4)
                     }
                 }
             }
@@ -420,7 +470,7 @@ struct FeedView: View {
                                     Text(shift.note).font(.caption).foregroundStyle(AppTheme.secondary).lineLimit(2)
                                 }
                                 if shift.needsUrgentCoverage {
-                                    Label("Urgent · Within 24h", systemImage: "clock")
+                                    Label(shift.repostedAt == nil ? "Urgent · Within 24h" : "Re-posted · Urgent · Within 24h", systemImage: "clock")
                                         .font(.caption.weight(.medium))
                                         .foregroundStyle(AppTheme.wine)
                                 } else {

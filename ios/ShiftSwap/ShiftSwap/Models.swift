@@ -66,6 +66,9 @@ struct Shift: Identifiable, Codable, Hashable {
     var claimedBy: String?
     var claimedByName: String?
     var createdAt: Date
+    /// Set when a manager re-posts an uncovered shift (issue #19).
+    var repostedAt: Date? = nil
+    var repostCount: Int? = nil
 
     var isPast: Bool { endTime < Date() }
 }
