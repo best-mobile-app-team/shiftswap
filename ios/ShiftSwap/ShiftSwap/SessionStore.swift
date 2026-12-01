@@ -16,6 +16,7 @@ class SessionStore {
     var state: Phase = .loading
     var user: AppUser?
     var workplace: Workplace?
+    var workplaceNames: [String: String] = [:]
     var errorMessage: String?
     var isWorking = false
 
@@ -94,6 +95,7 @@ class SessionStore {
                     self.clearSession()
                     self.user = nil
                     self.workplace = nil
+                    self.workplaceNames = [:]
                     self.state = .signedOut
                 }
             }
@@ -318,6 +320,7 @@ class SessionStore {
 
             user = nil
             workplace = nil
+            workplaceNames = [:]
             isWorking = false
 
             state = .signedOut
@@ -382,15 +385,15 @@ class SessionStore {
                         return
                     }
 
-                    self.updateProfile(
-                        uid: user.id,
-                        fields: [
-                            "workplaceId": workplace.id,
-                            "role": role.trimmingCharacters(
+                    self.activate(
+                        workplace.id,
+                        Membership(
+                            role: role.trimmingCharacters(
                                 in: .whitespaces
                             ),
-                            "isManager": true
-                        ]
+                            isManager: true
+                        ),
+                        for: user
                     )
                 }
 
@@ -461,32 +464,152 @@ class SessionStore {
                     return
                 }
 
-                self.updateProfile(
-                    uid: user.id,
-                    fields: [
-                        "workplaceId": document.documentID,
-                        "role": role.trimmingCharacters(
+                if let existing =
+                        user.allMemberships[document.documentID] {
+
+                    self.activate(
+                        document.documentID,
+                        existing,
+                        for: user
+                    )
+
+                    return
+                }
+
+                self.activate(
+                    document.documentID,
+                    Membership(
+                        role: role.trimmingCharacters(
                             in: .whitespaces
                         ),
-                        "isManager": false
-                    ]
+                        isManager: false
+                    ),
+                    for: user
                 )
             }
     }
 
+    func switchWorkplace(to workplaceId: String) {
+
+        checkSessionExpiration()
+
+        guard let user,
+              workplaceId != user.workplaceId,
+              let membership =
+                user.allMemberships[workplaceId] else {
+            return
+        }
+
+        isWorking = true
+
+        activate(workplaceId, membership, for: user)
+    }
+
+    /// Moves to another workplace the user belongs to, if any.
     func leaveWorkplace() {
 
         checkSessionExpiration()
 
-        guard let user else { return }
+        guard let user,
+              let leaving = user.workplaceId else {
+            return
+        }
 
-        updateProfile(
-            uid: user.id,
-            fields: [
-                "workplaceId": NSNull(),
-                "isManager": false
+        var remaining = user.allMemberships
+        remaining[leaving] = nil
+
+        var fields: [String: Any] = [
+            "memberships.\(leaving)": FieldValue.delete()
+        ]
+
+        fields.merge(
+            legacyMembershipFields(for: user, excluding: leaving)
+        ) { current, _ in current }
+
+        if let nextId = remaining.keys.sorted().first,
+           let next = remaining[nextId] {
+
+            fields["workplaceId"] = nextId
+            fields["role"] = next.role
+            fields["isManager"] = next.isManager
+
+        } else {
+
+            fields["workplaceId"] = NSNull()
+            fields["role"] = ""
+            fields["isManager"] = false
+        }
+
+        updateProfile(uid: user.id, fields: fields)
+    }
+
+    // MARK: - Memberships
+
+    private func activate(
+        _ workplaceId: String,
+        _ membership: Membership,
+        for user: AppUser
+    ) {
+
+        var fields: [String: Any] = [
+            "workplaceId": workplaceId,
+            "role": membership.role,
+            "isManager": membership.isManager,
+            "memberships.\(workplaceId)": [
+                "role": membership.role,
+                "isManager": membership.isManager
             ]
-        )
+        ]
+
+        fields.merge(
+            legacyMembershipFields(for: user, excluding: workplaceId)
+        ) { current, _ in current }
+
+        updateProfile(uid: user.id, fields: fields)
+    }
+
+    /// Saves an older profile's only workplace into memberships before it is replaced.
+    private func legacyMembershipFields(
+        for user: AppUser,
+        excluding workplaceId: String
+    ) -> [String: Any] {
+
+        guard let current = user.workplaceId,
+              current != workplaceId,
+              user.memberships?[current] == nil else {
+            return [:]
+        }
+
+        return [
+            "memberships.\(current)": [
+                "role": user.role,
+                "isManager": user.isManager
+            ]
+        ]
+    }
+
+    private func loadWorkplaceNames(ids: [String]) {
+
+        let missing = ids.filter {
+            workplaceNames[$0] == nil
+        }
+
+        guard !missing.isEmpty else { return }
+
+        db.collection("workplaces")
+            .whereField(
+                FieldPath.documentID(),
+                in: Array(missing.prefix(30))
+            )
+            .getDocuments { [weak self] snapshot, _ in
+
+                guard let self, let snapshot else { return }
+
+                for document in snapshot.documents {
+                    self.workplaceNames[document.documentID] =
+                        document.data()["name"] as? String
+                }
+            }
     }
 
     // MARK: - User Profile
@@ -576,6 +699,24 @@ class SessionStore {
 
                         if profile.workplaceId != nil {
 
+                            if requestedRole != profile.isManager,
+                               let match = profile.allMemberships
+                                .sorted(by: { $0.key < $1.key })
+                                .first(where: {
+                                    $0.value.isManager == requestedRole
+                                }) {
+
+                                self.requestedManagerLogin = nil
+
+                                self.activate(
+                                    match.key,
+                                    match.value,
+                                    for: profile
+                                )
+
+                                return
+                            }
+
                             if requestedRole != profile.isManager {
 
                                 let actualRole =
@@ -596,6 +737,10 @@ class SessionStore {
                     }
 
                     self.user = profile
+
+                    self.loadWorkplaceNames(
+                        ids: Array(profile.allMemberships.keys)
+                    )
 
                     if let workplaceId =
                             profile.workplaceId {
@@ -670,9 +815,13 @@ class SessionStore {
 
                     if let snapshot, snapshot.exists {
 
-                        self.workplace = try snapshot.data(
+                        let workplace = try snapshot.data(
                             as: Workplace.self
                         )
+
+                        self.workplace = workplace
+                        self.workplaceNames[workplace.id] =
+                            workplace.name
 
                         self.state = .ready
 

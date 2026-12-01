@@ -9,6 +9,25 @@ struct ProfileView: View {
     @State private var copied = false
     @State private var confirmLeave = false
     @State private var confirmLogout = false
+    @State private var addingWorkplace = false
+
+    private var memberships: [(id: String, name: String, membership: Membership)] {
+
+        guard let user = session.user else { return [] }
+
+        return user.allMemberships
+            .map {
+                (
+                    id: $0.key,
+                    name: session.workplaceNames[$0.key] ?? "Loading...",
+                    membership: $0.value
+                )
+            }
+            .sorted {
+                $0.name.localizedCaseInsensitiveCompare($1.name)
+                    == .orderedAscending
+            }
+    }
 
     // MARK: - Main View
 
@@ -33,6 +52,8 @@ struct ProfileView: View {
                                 user: user
                             )
                         }
+
+                        workplacesSection
 
                         securitySection
 
@@ -59,11 +80,14 @@ struct ProfileView: View {
                 AppTheme.background.ignoresSafeArea()
             )
             .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $addingWorkplace) {
+                JoinWorkplaceView(isAddingAnother: true)
+            }
 
             // MARK: - Leave Confirmation
 
             .confirmationDialog(
-                "Leave this workplace?",
+                "Leave \(session.workplace?.name ?? "this workplace")?",
                 isPresented: $confirmLeave,
                 titleVisibility: .visible
             ) {
@@ -81,10 +105,15 @@ struct ProfileView: View {
             } message: {
 
                 Text(
-                    """
-                    You will lose access to this workplace's \
-                    shifts until you rejoin using an invitation code.
-                    """
+                    memberships.count > 1
+                        ? """
+                          You will lose access to this workplace's \
+                          shifts and switch to another of your workplaces.
+                          """
+                        : """
+                          You will lose access to this workplace's \
+                          shifts until you rejoin using an invitation code.
+                          """
                 )
             }
 
@@ -333,6 +362,115 @@ struct ProfileView: View {
             }
             .padding(18)
             .background(cardBackground)
+        }
+    }
+
+    // MARK: - All Workplaces
+
+    private var workplacesSection: some View {
+
+        VStack(alignment: .leading, spacing: 12) {
+
+            sectionTitle("Your workplaces")
+
+            VStack(alignment: .leading, spacing: 14) {
+
+                ForEach(
+                    Array(memberships.enumerated()),
+                    id: \.element.id
+                ) { index, item in
+
+                    if index > 0 {
+                        fieldDivider
+                    }
+
+                    workplaceRow(item)
+                }
+
+                if !memberships.isEmpty {
+                    fieldDivider
+                }
+
+                Button {
+
+                    addingWorkplace = true
+
+                } label: {
+
+                    HStack(spacing: 8) {
+
+                        Image(systemName: "plus")
+
+                        Text("Join or create another workplace")
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(AppTheme.burgundy)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(18)
+            .background(cardBackground)
+        }
+        .disabled(session.isWorking)
+    }
+
+    private func workplaceRow(
+        _ item: (id: String, name: String, membership: Membership)
+    ) -> some View {
+
+        let isCurrent = item.id == session.user?.workplaceId
+
+        return HStack(spacing: 12) {
+
+            VStack(alignment: .leading, spacing: 4) {
+
+                Text(item.name)
+                    .font(.system(.subheadline, design: .serif).weight(.medium))
+                    .foregroundStyle(AppTheme.burgundy)
+
+                Text(
+                    [
+                        item.membership.role.isEmpty
+                            ? "Team member"
+                            : item.membership.role,
+                        item.membership.isManager ? "Manager" : nil
+                    ]
+                    .compactMap { $0 }
+                    .joined(separator: " · ")
+                )
+                .font(.caption)
+                .foregroundStyle(AppTheme.secondary)
+            }
+
+            Spacer(minLength: 0)
+
+            if isCurrent {
+
+                Label("Current", systemImage: "checkmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.burgundy)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(AppTheme.cream, in: Capsule())
+
+            } else {
+
+                Button {
+
+                    session.switchWorkplace(to: item.id)
+
+                } label: {
+
+                    Text("Switch")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppTheme.cream)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(AppTheme.burgundy, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 

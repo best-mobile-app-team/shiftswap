@@ -15,6 +15,21 @@ struct AppUser: Identifiable, Codable, Hashable {
     var workplaceId: String?
     var role: String
     var isManager: Bool
+    var memberships: [String: Membership]?
+
+    /// Includes the active workplace for profiles saved before memberships existed.
+    var allMemberships: [String: Membership] {
+        var all = memberships ?? [:]
+        if let workplaceId, all[workplaceId] == nil {
+            all[workplaceId] = Membership(role: role, isManager: isManager)
+        }
+        return all
+    }
+}
+
+struct Membership: Codable, Hashable {
+    var role: String
+    var isManager: Bool
 }
 
 /// A job site. Coworkers join it with the invite code.

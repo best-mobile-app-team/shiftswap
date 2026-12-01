@@ -3,7 +3,10 @@ import SwiftUI
 
 struct JoinWorkplaceView: View {
 
+    var isAddingAnother = false
+
     @Environment(SessionStore.self) private var session
+    @Environment(\.dismiss) private var dismiss
 
     @State private var isCreating = false
     @State private var inviteCode = ""
@@ -60,6 +63,14 @@ struct JoinWorkplaceView: View {
 
                 workplaceForm
 
+                if isAddingAnother,
+                   let error = session.errorMessage {
+
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
                 submitButton
 
                 footer
@@ -76,6 +87,12 @@ struct JoinWorkplaceView: View {
         .background(
             AppTheme.background.ignoresSafeArea()
         )
+        .onChange(of: session.user?.workplaceId) {
+            if isAddingAnother { dismiss() }
+        }
+        .onDisappear {
+            if isAddingAnother { session.errorMessage = nil }
+        }
     }
 
     // MARK: - Header
@@ -93,16 +110,22 @@ struct JoinWorkplaceView: View {
 
             Button {
                 focusedField = nil
-                session.signOut()
+                if isAddingAnother {
+                    dismiss()
+                } else {
+                    session.signOut()
+                }
             } label: {
 
                 HStack(spacing: 6) {
 
-                    Text("Log out")
+                    Text(isAddingAnother ? "Cancel" : "Log out")
                         .font(.caption.weight(.medium))
 
-                    Image(systemName: "rectangle.portrait.and.arrow.right")
-                        .font(.caption)
+                    if !isAddingAnother {
+                        Image(systemName: "rectangle.portrait.and.arrow.right")
+                            .font(.caption)
+                    }
                 }
                 .foregroundStyle(AppTheme.burgundy)
                 .padding(10)
@@ -130,7 +153,7 @@ struct JoinWorkplaceView: View {
                     in: RoundedRectangle(cornerRadius: 16)
                 )
 
-            Text("Find your workplace.")
+            Text(isAddingAnother ? "Add a workplace." : "Find your workplace.")
                 .font(.system(size: 32, design: .serif))
                 .foregroundStyle(AppTheme.burgundy)
                 .fixedSize(
