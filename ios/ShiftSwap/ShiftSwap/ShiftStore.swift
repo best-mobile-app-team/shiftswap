@@ -164,6 +164,16 @@ class ShiftStore {
         }
     }
 
+    var swapHistory: [Shift] {
+
+        Array(
+            coveredShifts
+                .filter { $0.claimedBy != nil }
+                .sorted { $0.startTime > $1.startTime }
+                .prefix(50)
+        )
+    }
+
     var pastShifts: [Shift] {
 
         shifts

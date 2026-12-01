@@ -2,9 +2,14 @@
 import SwiftUI
 import UIKit
 
+private enum ProfileRoute: Hashable {
+    case swapHistory
+}
+
 struct ProfileView: View {
 
     @Environment(SessionStore.self) private var session
+    @Environment(ShiftStore.self) private var shiftStore
 
     @State private var copied = false
     @State private var confirmLeave = false
@@ -80,6 +85,13 @@ struct ProfileView: View {
                 AppTheme.background.ignoresSafeArea()
             )
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: ProfileRoute.self) { _ in
+                SwapHistoryView()
+            }
+            .navigationDestination(for: String.self) { id in
+                ShiftDetailView(shiftId: id)
+                    .toolbar(.visible, for: .navigationBar)
+            }
             .sheet(isPresented: $addingWorkplace) {
                 JoinWorkplaceView(isAddingAnother: true)
             }
@@ -330,6 +342,31 @@ struct ProfileView: View {
                 fieldDivider
 
                 invitationSection(workplace)
+
+                fieldDivider
+
+                NavigationLink(value: ProfileRoute.swapHistory) {
+
+                    HStack(spacing: 12) {
+
+                        Image(systemName: "arrow.left.arrow.right")
+                            .frame(width: 24)
+
+                        Text("Swap history")
+
+                        Spacer()
+
+                        Text("\(shiftStore.swapHistory.count)")
+                            .foregroundStyle(AppTheme.secondary)
+
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(AppTheme.burgundy)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
 
                 fieldDivider
 
